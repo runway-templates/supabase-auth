@@ -1,0 +1,198 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/runway-templates/schema/refs/heads/main/v1alpha1.json
+apiVersion: schema.runway.horse/templates/v1alpha1
+kind: Template
+
+metadata:
+  name: supabase-auth
+  version: 0.1.0
+  displayName: Supabase Auth
+  description: |
+    User management and JWT API (formerly GoTrue): sign up, log in, magic
+    links, OAuth providers and MFA. Stateless; users live in your own
+    PostgreSQL database, in the 'auth' schema. Published on a public HTTPS
+    route.
+  category: security
+  tags: [supabase, auth, gotrue, jwt, oauth, login, users, oss]
+  logo: ./logo.svg
+  documentation: https://supabase.com/docs/guides/auth
+  website: https://supabase.com/auth
+  source: https://github.com/supabase/auth
+  license: MIT
+  maintainer: runway
+
+inputs:
+  database_url:
+    type: string
+    required: true
+    secret: true
+    category: postgres-connection
+    pattern: "^postgres(ql)?://"
+    description: |
+      DSN of a PostgreSQL 13+ database, like postgres://user:pass@host/db.
+      The user must be allowed to create the 'auth' schema.
+
+  site_url:
+    type: string
+    required: true
+    pattern: "^https?://"
+    description: |
+      URL of your own app (the frontend). Links in emails and redirects
+      after login go there.
+
+  disable_signup:
+    type: boolean
+    default: true
+    description: |
+      Only allow users that are invited or created by an admin. Turn off
+      to let anyone sign up.
+
+  # SMTP is optional: without a host, no mails are sent. The defaults are
+  # empty strings, since an input without a value cannot be rendered.
+  smtp_host:
+    type: string
+    default: ""
+    category: smtp-credentials
+    description: SMTP server for confirmation, invite and reset mails.
+
+  smtp_port:
+    type: integer
+    default: 587
+    min: 1
+    max: 65535
+    category: smtp-credentials
+    description: SMTP port.
+
+  smtp_user:
+    type: string
+    default: ""
+    category: smtp-credentials
+    description: SMTP user name.
+
+  smtp_pass:
+    type: string
+    default: ""
+    secret: true
+    category: smtp-credentials
+    description: SMTP password.
+
+  smtp_admin_email:
+    type: string
+    default: ""
+    category: smtp-credentials
+    description: Sender address of all mails, like noreply@example.com.
+
+  mailer_autoconfirm:
+    type: boolean
+    default: false
+    description: |
+      Confirm new email addresses without sending a mail. Turn on if you
+      have no SMTP set up; without either, new users cannot log in.
+
+  image_tag:
+    type: string
+    default: "v2.199.0"
+    enum: ["v2.199.0", "v2.198.0"]
+    description: Supabase Auth version. Upgrades migrate the database on start.
+
+services:
+  - name: auth
+    image: "r.planetary-quantum.com/docker-hub-proxy/supabase/gotrue:${{ inputs.image_tag }}"
+
+    # Auth must run with search_path=auth, or it cannot find its tables.
+    # Add it to the DSN here, so the user can paste the DSN unchanged and
+    # the database user itself is not altered. Plain 'auth' migrates, then
+    # serves.
+    command:
+      - sh
+      - -c
+      - |
+        case "$DATABASE_URL" in
+          *\?*) sep="&" ;;
+          *) sep="?" ;;
+        esac
+        export GOTRUE_DB_DATABASE_URL="$DATABASE_URL${sep}search_path=auth"
+        exec auth
+
+    env:
+      PORT: "9999"
+      DATABASE_URL:
+        value: "${{ inputs.database_url }}"
+        description: PostgreSQL DSN. All users and sessions are stored there.
+        warning: |
+          Pointing it at another database means an empty user list. Move the
+          'auth' schema first.
+
+      GOTRUE_DB_DRIVER: postgres
+      API_EXTERNAL_URL: "${{ runway.url }}"
+      GOTRUE_SITE_URL: "${{ inputs.site_url }}"
+
+      GOTRUE_JWT_SECRET:
+        value: "${{ runway.secret(64) }}"
+        description: |
+          Signs all tokens (HS256). Your app needs it to verify them, and to
+          sign a 'service_role' token for the admin API.
+        warning: |
+          Changing it logs out every user and breaks every app that
+          verifies tokens with the old value.
+      # What Supabase clients and Postgres RLS policies expect.
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+
+      GOTRUE_DISABLE_SIGNUP: "${{ inputs.disable_signup }}"
+
+      # An empty host turns the mailer off.
+      GOTRUE_SMTP_HOST: "${{ inputs.smtp_host }}"
+      GOTRUE_SMTP_PORT: "${{ inputs.smtp_port }}"
+      GOTRUE_SMTP_USER: "${{ inputs.smtp_user }}"
+      GOTRUE_SMTP_PASS: "${{ inputs.smtp_pass }}"
+      GOTRUE_SMTP_ADMIN_EMAIL: "${{ inputs.smtp_admin_email }}"
+      GOTRUE_MAILER_AUTOCONFIRM: "${{ inputs.mailer_autoconfirm }}"
+      # Runway's router sits in front; rate limit by the client IP.
+      GOTRUE_RATE_LIMIT_HEADER: X-Forwarded-For
+
+    # The migrations expect the 'auth' schema and a role named 'postgres'
+    # to exist. The auth image has no psql, so use the postgres one.
+    init:
+      - name: prepare-db
+        image: "r.planetary-quantum.com/docker-hub-proxy/library/postgres:17-alpine"
+        command:
+          - sh
+          - -c
+          - |
+            set -e
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
+            create schema if not exists auth;
+            do $do$
+            begin
+              if not exists (select from pg_roles where rolname = 'postgres') then
+                create role postgres nologin;
+              end if;
+            end
+            $do$;
+            SQL
+
+    # matches the supabase user in the image
+    runAs:
+      user: 1000
+      group: 1000
+
+    outputs:
+      URL: "${{ runway.url }}"
+      JWT_SECRET: "${{ env.GOTRUE_JWT_SECRET }}"
+
+    healthcheck:
+      type: http
+      # Does not check the database; a bad DSN fails the start instead.
+      path: /health
+      # First start runs all database migrations.
+      initialDelaySeconds: 10
+      periodSeconds: 10
+      timeoutSeconds: 5
+
+    settings:
+      # Browsers and apps call the API over HTTPS.
+      route: true
+      # Auth writes nothing to disk.
+      lockdown: true
+
+    minPlan: free-launch

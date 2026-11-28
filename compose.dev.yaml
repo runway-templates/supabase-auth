@@ -1,0 +1,72 @@
+# Local stand-in for 'make run-dev': a throwaway Postgres, plus the init
+# and start steps from template.yaml. Keep the two scripts in sync with it.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: dev
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres]
+      interval: 2s
+      retries: 15
+
+  prepare-db:
+    image: postgres:17-alpine
+    user: "1000:1000"
+    read_only: true
+    environment: &env
+      PORT: "9999"
+      DATABASE_URL: postgres://postgres:dev@db:5432/postgres
+      GOTRUE_DB_DRIVER: postgres
+      API_EXTERNAL_URL: http://localhost:9999
+      GOTRUE_SITE_URL: http://localhost:3000
+      GOTRUE_JWT_SECRET: dev-only-secret-dev-only-secret-dev-only
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_SMTP_HOST: ""
+      GOTRUE_SMTP_PORT: "587"
+      GOTRUE_SMTP_USER: ""
+      GOTRUE_SMTP_PASS: ""
+      GOTRUE_SMTP_ADMIN_EMAIL: ""
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_RATE_LIMIT_HEADER: X-Forwarded-For
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
+        create schema if not exists auth;
+        do $$do$$
+        begin
+          if not exists (select from pg_roles where rolname = 'postgres') then
+            create role postgres nologin;
+          end if;
+        end
+        $$do$$;
+        SQL
+    depends_on:
+      db:
+        condition: service_healthy
+
+  auth:
+    image: ${IMAGE:-supabase/gotrue:v2.199.0}
+    user: "1000:1000"
+    read_only: true
+    environment: *env
+    ports: ["127.0.0.1:9999:9999"]
+    command:
+      - sh
+      - -c
+      - |
+        case "$$DATABASE_URL" in
+          *\?*) sep="&" ;;
+          *) sep="?" ;;
+        esac
+        export GOTRUE_DB_DATABASE_URL="$$DATABASE_URL$${sep}search_path=auth"
+        exec auth
+    depends_on:
+      prepare-db:
+        condition: service_completed_successfully
