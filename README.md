@@ -4,7 +4,7 @@
 user management and JWT API (formerly GoTrue): sign up, log in, magic
 links, OAuth providers and MFA.
 
-Single stateless instance, no volume. Users are stored in your own
+Single stateless instance. Users are stored in your own
 PostgreSQL database. Supabase Auth v2.199.0.
 
 > [!TIP]
