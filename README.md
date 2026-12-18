@@ -5,7 +5,7 @@ user management and JWT API (formerly GoTrue): sign up, log in, magic
 links, OAuth providers and MFA.
 
 Single stateless instance. Users are stored in your own
-PostgreSQL database. Supabase Auth v2.199.0.
+PostgreSQL database. Supabase Auth v2.200.0.
 
 > [!TIP]
 > Found a problem, or have an idea for this template?
@@ -61,7 +61,7 @@ To change another [input](#inputs), add it as `key=value` at the end of the seco
 | `smtp_pass` | empty | SMTP password |
 | `smtp_admin_email` | empty | Sender address of all mails |
 | `mailer_autoconfirm` | `false` | Confirm new users without a mail, see [Email](#email) |
-| `image_tag` | `v2.199.0` | Supabase Auth version |
+| `image_tag` | `v2.200.0` | Supabase Auth version |
 
 ## Outputs
 

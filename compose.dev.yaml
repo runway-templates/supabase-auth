@@ -52,7 +52,7 @@ services:
         condition: service_healthy
 
   auth:
-    image: ${IMAGE:-supabase/gotrue:v2.199.0}
+    image: ${IMAGE:-supabase/gotrue:v2.200.0}
     user: "1000:1000"
     read_only: true
     environment: *env

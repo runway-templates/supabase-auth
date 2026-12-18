@@ -4,7 +4,7 @@ kind: Template
 
 metadata:
   name: supabase-auth
-  version: 0.1.0
+  version: 0.2.0
   displayName: Supabase Auth
   description: |
     User management and JWT API (formerly GoTrue): sign up, log in, magic
@@ -90,8 +90,8 @@ inputs:
 
   image_tag:
     type: string
-    default: "v2.199.0"
-    enum: ["v2.199.0", "v2.198.0"]
+    default: "v2.200.0"
+    enum: ["v2.200.0", "v2.199.0", "v2.198.0"]
     description: Supabase Auth version. Upgrades migrate the database on start.
 
 services:
